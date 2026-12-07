@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 kremetart images TART snapshots into a stream of HEALPix sky maps and flags transients with a per-pixel
 Kalman filter. The package installs a single command, `kremetart` (no subcommands); helper scripts live in
@@ -13,9 +13,9 @@ the CLI help strings, the docstrings and `GLOSSARY.md` (`testing-and-ci.md` §4)
 
 | Rule file | Read it when editing |
 |---|---|
-| `.claude/rules/architecture.md` | `src/kremetart/**`: package layout, dependency direction, stages vs adapters, packaging and releases. |
-| `.claude/rules/python-standards.md` | any `**/*.py`: type hints, import placement, Typer options, private names. |
-| `.claude/rules/testing-and-ci.md` | `tests/**` or `.github/workflows/**`: test surfaces, GPU and parity tests, dev workflow, commits. |
+| `.agents/rules/architecture.md` | `src/kremetart/**`: package layout, dependency direction, stages vs adapters, packaging and releases. |
+| `.agents/rules/python-standards.md` | any `**/*.py`: type hints, import placement, Typer options, private names. |
+| `.agents/rules/testing-and-ci.md` | `tests/**` or `.github/workflows/**`: test surfaces, GPU and parity tests, dev workflow, commits. |
 
 ## Agent skills
 
