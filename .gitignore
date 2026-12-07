@@ -62,3 +62,7 @@ docs/reference/_generated/
 docs/reference/command.md
 docs/glossary.md
 docs/readme.md
+
+# Per-developer agent setup. The shared guide is AGENTS.md (+ .agents/).
+CLAUDE.md
+.claude/
