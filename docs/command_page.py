@@ -12,7 +12,7 @@ parameters and groups apart by duck typing.
 import enum
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import typer
 
@@ -29,13 +29,29 @@ def _cell(text: str) -> str:
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
+# Click's names for the types Typer 0.29+ describes by annotation, so the page reads the same on either.
+TYPE_NAMES = {str: "TEXT", int: "INTEGER", float: "FLOAT", bool: "BOOLEAN"}
+
+
+def _type_name(param: Any) -> str:
+    """The parameter's type in Click's spelling (``TEXT``, ``INTEGER``, ``PATH``, ...)."""
+    desc = getattr(param, "type_descriptor", None)  # Typer 0.29+ dropped Click's ``param.type``
+    if desc is None:
+        return param.type.name.upper()
+    if desc.is_path:
+        return "PATH"
+    annotation = get_args(desc.annotation)[0] if desc.is_list else desc.annotation
+    return TYPE_NAMES.get(annotation, getattr(annotation, "__name__", str(annotation)).upper())
+
+
 def _metavar(param: Any) -> str:
     if param.metavar:  # set metavar= on options with a custom parser, or the parser's name shows
         return param.metavar
-    choices = getattr(param.type, "choices", None)
+    desc = getattr(param, "type_descriptor", None)
+    choices = desc.choices if desc is not None else getattr(param.type, "choices", None)
     if choices:
         return "{" + ",".join(str(getattr(c, "value", c)) for c in choices) + "}"
-    return param.type.name.upper()
+    return _type_name(param)
 
 
 def _option(param: Any) -> str:
