@@ -10,6 +10,8 @@ import sys
 from importlib.metadata import version as package_version
 from pathlib import Path
 
+from sphinx.application import Sphinx
+
 DOCS = Path(__file__).parent
 
 sys.path.insert(0, str(DOCS))
@@ -41,9 +43,11 @@ extensions = [
 
 source_suffix = {".md": "markdown", ".rst": "restructuredtext"}
 root_doc = "index"
-# The docs are a quick read for people. The ADRs, design notes and agent notes under docs/ are the
-# agents' record and stay out of the site.
-exclude_patterns = ["_build", "readme.md", "adr", "agents", "design", "tex"]
+# The docs are a quick read for people: only these pages build. The ADRs, design notes and agent notes
+# under docs/ are the agents' record and stay out without being named. readme.md is not listed: index.md
+# includes it.
+include_patterns = ["index.md", "glossary.md", "reference/**"]
+exclude_patterns = ["_build"]
 templates_path = ["_templates"]
 
 myst_enable_extensions = ["dollarmath", "colon_fence"]
@@ -59,6 +63,9 @@ autodoc_preserve_defaults = True
 autodoc_mock_imports = ["holoscan", "cupy", "cupyx"]
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
+# A class's "Attributes:" section becomes one Variables table (field_tables.py) instead of an entry per
+# attribute, which would duplicate the entries autodoc writes for NamedTuple fields.
+napoleon_use_ivar = True
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
@@ -78,3 +85,12 @@ html_theme_options = {
 }
 # Read the Docs sets the canonical URL, so llms.txt links resolve to the published version.
 html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "")
+
+
+def _skip_field_aliases(app: Sphinx, what: str, name: str, obj: object, skip: bool, options: object) -> bool | None:
+    """Leave out NamedTuple fields' "Alias for field number N" entries: the Attributes table covers them."""
+    return True if (getattr(obj, "__doc__", None) or "").startswith("Alias for field number") else None
+
+
+def setup(app: Sphinx) -> None:
+    app.connect("autodoc-skip-member", _skip_field_aliases)

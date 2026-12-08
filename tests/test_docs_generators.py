@@ -1,18 +1,27 @@
-"""The docs generators in ``docs/``: the README copy and the command page.
+"""The docs generators in ``docs/``: the README copy, the command page, the glossary page and the
+field tables.
 
 They run inside the Sphinx build; these tests pin the cases kremetart's own sources do not exercise
-(reference-style links, command groups, positional arguments), which the shared autodocs copies rely on.
+(reference-style links, command groups, positional arguments, help panels, custom parsers, glossary
+sections, docstring field tables), which the shared autodocs copies rely on. The field-table test runs a
+small Sphinx build, so it needs the ``docs`` dependency group and skips without it.
 """
 
 import sys
+import textwrap
+import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NewType
 
+import pytest
 import typer
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "docs"))
 import command_page  # noqa: E402  (lives in docs/, outside the package)
+import glossary_page  # noqa: E402
 import readme_page  # noqa: E402
+
+DOCS = Path(__file__).parents[1] / "docs"
 
 REPO = "https://github.com/owner/name"
 
@@ -64,7 +73,159 @@ def test_command_page_documents_group_options_and_arguments() -> None:
     assert "| `tool run` | Run a target. |" in page
     # The group's own (required) option appears before its commands' sections.
     assert "tool --config <config> COMMAND [ARGS]..." in page
-    assert page.index("`--config PATH`") < page.index("## `tool run`")
+    assert page.index("`--config` `PATH`") < page.index("## `tool run`")
     # Required, optional and repeated arguments read differently in usage.
     assert "tool run [OPTIONS] <target> [<extras>...]" in page
-    assert "| `level` |" not in page and "`--level INTEGER` | `1` |" in page
+    assert "| `level` |" not in page and "`--level` `INTEGER` | `1` |" in page
+
+
+Folder = NewType("Folder", Path)
+
+
+def _parse_folder(value: str) -> Folder:
+    return Folder(Path(value))
+
+
+def _panel_app() -> typer.Typer:
+    app = typer.Typer()
+
+    @app.command()
+    def fit(
+        source: Annotated[Folder, typer.Option(parser=_parse_folder, help="Input.", rich_help_panel="Input")],
+        order: Annotated[int, typer.Option(help="Order.", rich_help_panel="Fitting")] = 2,
+        verbose: Annotated[bool, typer.Option(help="Chatty.")] = False,
+    ) -> None:
+        """Fit a model."""
+
+    return app
+
+
+def test_command_page_groups_options_by_help_panel() -> None:
+    page = command_page.render(_panel_app(), "fit")
+    # A custom parser is named after the annotation, not the parser function.
+    assert "| `--source` `FOLDER` | *required* | Input. |" in page
+    assert "PARSE" not in page
+    # One table per panel, in order of first appearance; options without a panel go under "Options".
+    assert page.index("## Input") < page.index("## Fitting") < page.index("## Options")
+    assert "| `--order` `INTEGER` | `2` | Order. |" in page
+    assert "## Required" not in page
+
+
+def test_glossary_keeps_terms_and_drops_avoid_lines(tmp_path: Path) -> None:
+    glossary = tmp_path / "GLOSSARY.md"
+    glossary.write_text(
+        "# Glossary\n\nTerms used here.\n\n## Language\n\n### Imaging\n\n"
+        "**Snapshot**:\nOne correlator dump.\n_Avoid_: frame\n\n"
+        "**Pipe | line**:\nA chain of stages.\n",
+        encoding="utf-8",
+    )
+    page = glossary_page.render(glossary)
+    assert page.startswith("# Glossary\n")
+    assert "## Imaging" in page
+    assert "| **Snapshot** | One correlator dump. |" in page
+    assert "frame" not in page
+    assert "| **Pipe \\| line** | A chain of stages. |" in page
+
+
+_SAMPLE = '''
+"""A module for the field-table test."""
+
+from typing import NamedTuple
+
+
+class Point(NamedTuple):
+    """A point.
+
+    Attributes:
+        x: Position along x.
+        y: Position along y.
+    """
+
+    x: float
+    y: float
+
+
+class Grid:
+    """A grid.
+
+    Args:
+        npix: Number of pixels, as given.
+
+    Attributes:
+        npix: Number of pixels.
+    """
+
+    def __init__(self, npix: int) -> None:
+        self.npix = npix
+
+
+def scale(point: Point, factor: float) -> Point:
+    """Scale a point.
+
+    Args:
+        point: The point to scale.
+        factor: The scale factor.
+
+    Returns:
+        The scaled point.
+
+    Raises:
+        ValueError: If the factor is negative.
+    """
+    return Point(point.x * factor, point.y * factor)
+'''
+
+# The settings field_tables.py relies on, as in docs/conf.py.
+_CONF = """
+extensions = ["sphinx.ext.autodoc", "sphinx.ext.napoleon", "field_tables"]
+autodoc_typehints = "description"
+napoleon_google_docstring = True
+napoleon_numpy_docstring = False
+napoleon_use_ivar = True
+"""
+
+
+def _text(element: ET.Element) -> str:
+    return " ".join("".join(element.itertext()).split())
+
+
+def _field_tables(xml: Path) -> dict[str, dict[str, list[list[str]]]]:
+    """Each documented object's fields, as table rows of cell texts (a field with no table: no rows)."""
+    objects = {}
+    for desc in ET.parse(xml).iter("desc"):
+        name = desc.find("desc_signature").get("ids")
+        fields = {}
+        for field in desc.find("desc_content").findall("field_list/field"):
+            rows = field.findall("field_body/table/tgroup/tbody/row")
+            fields[_text(field.find("field_name"))] = [[_text(entry) for entry in row.findall("entry")] for row in rows]
+        objects[name] = fields
+    return objects
+
+
+def test_field_tables_render_one_row_per_item(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sphinx_app = pytest.importorskip("sphinx.application", reason="needs the docs dependency group")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "autodocs_sample.py").write_text(textwrap.dedent(_SAMPLE).lstrip(), encoding="utf-8")
+    (src / "conf.py").write_text(_CONF, encoding="utf-8")
+    (src / "index.rst").write_text("Sample\n======\n\n.. automodule:: autodocs_sample\n   :members:\n")
+    monkeypatch.syspath_prepend(str(src))
+    monkeypatch.syspath_prepend(str(DOCS))
+    monkeypatch.delitem(sys.modules, "autodocs_sample", raising=False)
+    out = tmp_path / "out"
+    app = sphinx_app.Sphinx(src, src, out, out / ".doctrees", "xml", status=None, freshenv=True)
+    app.build()
+    fields = _field_tables(out / "index.xml")
+
+    scale = fields["autodocs_sample.scale"]
+    assert scale["Parameters"] == [["point", "Point", "The point to scale."], ["factor", "float", "The scale factor."]]
+    assert scale["Returns"] == [["Point", "The scaled point."]]  # one row, type and description side by side
+    assert "Return type" not in scale
+    assert scale["Raises"] == [["ValueError", "If the factor is negative."]]
+    # A NamedTuple's fields: one Variables table; the type-only Parameters list for its constructor is dropped.
+    point = fields["autodocs_sample.Point"]
+    assert point == {"Variables": [["x", "float", "Position along x."], ["y", "float", "Position along y."]]}
+    # Parameters with descriptions of their own are kept, even when they repeat a Variables name.
+    grid = fields["autodocs_sample.Grid"]
+    assert grid["Parameters"] == [["npix", "int", "Number of pixels, as given."]]
+    assert grid["Variables"] == [["npix", "", "Number of pixels."]]  # set in __init__: no annotation

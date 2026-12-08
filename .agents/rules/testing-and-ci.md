@@ -66,6 +66,16 @@ docstring, help string, the README or the glossary:
 uv run --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
+To preview while editing, serve it with live reload on <http://127.0.0.1:8000>. Each build rewrites the
+generated pages, so they are ignored (paths relative to the repo root) or the server rebuilds forever:
+
+```bash
+uv run --group docs --with sphinx-autobuild sphinx-autobuild docs docs/_build/html \
+  --watch src --watch README.md --watch GLOSSARY.md \
+  --ignore docs/readme.md --ignore docs/glossary.md --ignore docs/reference/command.md \
+  --re-ignore __pycache__
+```
+
 CI's Code Quality job runs the same build; a warning fails it. The build also writes `llms.txt` and
 `llms-full.txt`, the whole site as Markdown for agents.
 
