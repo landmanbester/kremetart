@@ -168,11 +168,45 @@ def scale(point: Point, factor: float) -> Point:
 
     Returns:
         The scaled point.
+        It has the same fields:
+
+        - ``x``: the scaled x.
+        - ``y``: the scaled y.
 
     Raises:
         ValueError: If the factor is negative.
     """
     return Point(point.x * factor, point.y * factor)
+
+
+def describe(label, mode, verbose=False):
+    """Describe a label.
+
+    Args:
+        label: The label.
+
+            Any text; it is not checked.
+        mode: How to describe it:
+
+            - ``short``: one line.
+            - ``long``: a paragraph.
+        verbose: Whether to say more.
+
+    Returns:
+        The description.
+    """
+    return label
+
+
+def ident(value):
+    """Hand back a value.
+
+    Args:
+        value: Anything.
+
+            Handed back as it is.
+    """
+    return value
 '''
 
 # The settings field_tables.py relies on, as in docs/conf.py.
@@ -186,20 +220,35 @@ napoleon_use_ivar = True
 
 
 def _text(element: ET.Element) -> str:
+    """The element's text, whitespace collapsed, with a space between its blocks (paragraphs, lists)."""
+    blocks = [child for child in element if child.tag in ("paragraph", "bullet_list", "list_item", "block_quote")]
+    if blocks:
+        return " ".join(_text(block) for block in blocks)
     return " ".join("".join(element.itertext()).split())
 
 
-def _field_tables(xml: Path) -> dict[str, dict[str, list[list[str]]]]:
-    """Each documented object's fields, as table rows of cell texts (a field with no table: no rows)."""
+def _field_tables(xml: Path) -> dict[str, dict[str, list[list[str]] | str]]:
+    """Each documented object's fields: a table as rows of cell texts, any other field as its text."""
     objects = {}
     for desc in ET.parse(xml).iter("desc"):
         name = desc.find("desc_signature").get("ids")
         fields = {}
         for field in desc.find("desc_content").findall("field_list/field"):
             rows = field.findall("field_body/table/tgroup/tbody/row")
-            fields[_text(field.find("field_name"))] = [[_text(entry) for entry in row.findall("entry")] for row in rows]
+            cells = [[_text(entry) for entry in row.findall("entry")] for row in rows]
+            fields[_text(field.find("field_name"))] = cells or _text(field.find("field_body"))
         objects[name] = fields
     return objects
+
+
+def _blocks_in_paragraphs(xml: Path) -> list[str]:
+    """Text of every table paragraph that holds a block (a paragraph or a list): invalid in HTML."""
+    return [
+        _text(paragraph)
+        for table in ET.parse(xml).iter("table")
+        for paragraph in table.iter("paragraph")
+        if any(child.tag in ("paragraph", "bullet_list") for child in paragraph)
+    ]
 
 
 def test_field_tables_render_one_row_per_item(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -219,7 +268,10 @@ def test_field_tables_render_one_row_per_item(tmp_path: Path, monkeypatch: pytes
 
     scale = fields["autodocs_sample.scale"]
     assert scale["Parameters"] == [["point", "Point", "The point to scale."], ["factor", "float", "The scale factor."]]
-    assert scale["Returns"] == [["Point", "The scaled point."]]  # one row, type and description side by side
+    # One row, type and description side by side; a list in the description stays in its cell.
+    assert scale["Returns"] == [
+        ["Point", "The scaled point. It has the same fields: x: the scaled x. y: the scaled y."]
+    ]
     assert "Return type" not in scale
     assert scale["Raises"] == [["ValueError", "If the factor is negative."]]
     # A NamedTuple's fields: one Variables table; the type-only Parameters list for its constructor is dropped.
@@ -229,3 +281,15 @@ def test_field_tables_render_one_row_per_item(tmp_path: Path, monkeypatch: pytes
     grid = fields["autodocs_sample.Grid"]
     assert grid["Parameters"] == [["npix", "int", "Number of pixels, as given."]]
     assert grid["Variables"] == [["npix", "", "Number of pixels."]]  # set in __init__: no annotation
+    # Untyped parameters get an empty Type cell; a description's later paragraphs stay in its cell, whether
+    # the parameter is one of several (a bulleted list) or the only one.
+    describe = fields["autodocs_sample.describe"]
+    assert describe["Parameters"] == [
+        ["label", "", "The label. Any text; it is not checked."],
+        ["mode", "", "How to describe it: short: one line. long: a paragraph."],
+        ["verbose", "", "Whether to say more."],
+    ]
+    assert describe["Returns"] == "The description."  # no return type to pair it with: left as text
+    assert fields["autodocs_sample.ident"]["Parameters"] == [["value", "", "Anything. Handed back as it is."]]
+    # Those paragraphs and lists sit side by side in the cell, never inside another paragraph.
+    assert _blocks_in_paragraphs(out / "index.xml") == []

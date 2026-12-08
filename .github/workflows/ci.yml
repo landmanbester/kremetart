@@ -64,6 +64,8 @@ jobs:
       # (a broken cross-reference, malformed docstring) fails the build, as it does on Read the Docs.
       - name: Build the docs
         if: env.SKIP_CHECKS != 'true'
+        env:
+          UV_PYTHON: "3.12"  # Read the Docs' Python (.readthedocs.yaml); the job and .python-version use 3.11
         run: |
           uv sync --frozen --no-default-groups --group docs --no-install-package holoscan-cu13 \
             --no-install-package cupy-cuda13x --no-install-package nvidia-cublas
