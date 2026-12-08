@@ -5,6 +5,33 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-08
+
+### Dependencies
+
+- Bump astropy
+- Update uv-build requirement
+- Bump the python-minor-patch group across 1 directory with 14 updates
+
+### Documentation
+
+- Give the live-reload command for previewing the docs
+- Sync the docs generators with the autodocs skill again
+
+### Fixed
+
+- Read parameter types from Typer 0.29's type descriptor
+
+### Miscellaneous
+
+- Ignore per-developer agent setup
+- Make AGENTS.md the canonical agent guide
+
+### Testing
+
+- Pin the field tables with a small Sphinx build
+
+
 ## [0.1.1] - 2026-11-06
 
 ### CI
@@ -280,6 +307,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add pyproj truth-geometry helpers for accuracy verification
 
 
+[0.1.2]: https://github.com/landmanbester/kremetart/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/landmanbester/kremetart/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/landmanbester/kremetart/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/landmanbester/kremetart/releases/tag/v0.0.1
