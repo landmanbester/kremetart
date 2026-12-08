@@ -68,8 +68,8 @@ def _type_name(command: Any, param: Any) -> str:
     """
     desc = getattr(param, "type_descriptor", None)  # Typer 0.29+ dropped Click's ``param.type``
     parser = desc.parameter_info.parser if desc is not None else getattr(param.type, "func", None)
-    if desc is None and parser is None:
-        return param.type.name.upper()
+    if desc is None and parser is None:  # Typer before 0.29; 0.28 renames Click's types (int, str)
+        return TYPE_NAMES.get(_annotation(command, param)) or param.type.name.upper()
     if desc is not None and desc.is_path and parser is None:
         return "PATH"
     annotation = _annotation(command, param)

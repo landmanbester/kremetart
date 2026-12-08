@@ -76,7 +76,7 @@ uv run --group docs --with sphinx-autobuild sphinx-autobuild docs docs/_build/ht
   --re-ignore __pycache__
 ```
 
-CI's Code Quality job runs the same build; a warning fails it. The build also writes `llms.txt` and
+CI's Code Quality job runs the same build on Python 3.12, as Read the Docs does; a warning fails it. The build also writes `llms.txt` and
 `llms-full.txt`, the whole site as Markdown for agents.
 
 ## 5. Commits

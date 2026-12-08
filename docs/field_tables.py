@@ -31,15 +31,45 @@ def _split(paragraph: nodes.paragraph) -> tuple[list[nodes.Node], list[nodes.Nod
             kind.append(children.pop(0))
     if children and children[0].astext() in _SEPARATORS:
         children.pop(0)
-    return name, kind, children
+    return name, kind, _unwrap(children)
+
+
+def _unwrap(content: list[nodes.Node]) -> list[nodes.Node]:
+    """``content`` without the paragraphs and inlines Sphinx wraps around block content (paragraphs, lists)."""
+    while len(content) == 1 and isinstance(content[0], (nodes.paragraph, nodes.inline)) and _holds_blocks(content[0]):
+        content = list(content[0].children)
+    return content
+
+
+def _holds_blocks(node: nodes.Element) -> bool:
+    """Whether ``node`` holds block nodes, directly or inside a lone paragraph or inline."""
+    children = node.children
+    if any(isinstance(child, nodes.Body) for child in children):
+        return True
+    return (
+        len(children) == 1 and isinstance(children[0], (nodes.paragraph, nodes.inline)) and _holds_blocks(children[0])
+    )
+
+
+def _blocks(content: list[nodes.Node]) -> list[nodes.Node]:
+    """``content`` as block nodes: block nodes as they are, each run of inline nodes as one paragraph."""
+    blocks: list[nodes.Node] = []
+    run: list[nodes.Node] = []
+    for node in [*content, None]:
+        if node is None or isinstance(node, nodes.Body):
+            if "".join(n.astext() for n in run).strip():
+                blocks.append(nodes.paragraph("", "", *run))
+            run = []
+            if node is not None:
+                blocks.append(node)
+        else:
+            run.append(node)
+    return blocks
 
 
 def _cell(content: list[nodes.Node]) -> nodes.entry:
     entry = nodes.entry()
-    if content and all(isinstance(node, nodes.Body) for node in content):
-        entry.extend(content)
-    else:
-        entry += nodes.paragraph("", "", *content)
+    entry.extend(_blocks(content))  # a paragraph never holds a block: that is invalid HTML
     return entry
 
 
@@ -70,7 +100,7 @@ def _tabulate(field: nodes.field, header: tuple[str, ...], columns: tuple[int, .
     rows = []
     for paragraph, rest in _items(field[1]):
         name, kind, text = _split(paragraph)
-        description = [nodes.paragraph("", "", *text), *rest] if rest else text
+        description = [*text, *rest]
         parts = (name, kind, description)
         rows.append([parts[i] for i in columns])
     if rows:
@@ -112,8 +142,8 @@ def _rewrite(app: Sphinx, doctree: nodes.document) -> None:
         if "Raises" in fields:
             _tabulate(fields["Raises"], ("Exception", "When"), (1, 2))
         if "Returns" in fields and "Return type" in fields:
-            returned = fields["Returns"][1].deepcopy().children
-            kind = fields["Return type"][1].deepcopy().children
+            returned = _unwrap(fields["Returns"][1].deepcopy().children)
+            kind = _unwrap(fields["Return type"][1].deepcopy().children)
             _replace_body(fields["Returns"], _table(("Type", "Description"), [[kind, returned]]))
             field_list.remove(fields["Return type"])
 
