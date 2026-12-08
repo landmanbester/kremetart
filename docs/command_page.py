@@ -2,7 +2,8 @@
 
 Works for a single-command app and for groups (subcommands, nested groups). Each command's docstring
 gives its introduction; its ``NAME: text`` paragraphs (environment variables, matched by ``ENV_PREFIX``)
-are collected into a table; each option's and argument's help string, type and default fill the tables.
+are collected into a table; each option's and argument's help string, type and default fill the tables,
+one table per ``rich_help_panel`` when the command groups its options.
 
 Typer bundles its own copy of Click (``typer._click``), so sphinx-click rejects Typer commands and
 ``isinstance`` checks against the ``click`` package fail: this reads the commands directly and tells
@@ -10,13 +11,19 @@ parameters and groups apart by duck typing.
 """
 
 import enum
+import inspect
 import re
+import types
+import typing
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any
 
 import typer
 
 HIDDEN = {"install_completion", "show_completion", "help"}
+# Click's names for types Typer describes by annotation, so the page reads the same on any Typer.
+TYPE_NAMES = {str: "TEXT", int: "INTEGER", float: "FLOAT", bool: "BOOLEAN"}
+DEFAULT_PANEL = "Options"  # Typer's own heading for options without a rich_help_panel
 
 
 def _is_group(command: Any) -> bool:
@@ -29,36 +36,63 @@ def _cell(text: str) -> str:
     return text.replace("<", "&lt;").replace(">", "&gt;")
 
 
-# Click's names for the types Typer 0.29+ describes by annotation, so the page reads the same on either.
-TYPE_NAMES = {str: "TEXT", int: "INTEGER", float: "FLOAT", bool: "BOOLEAN"}
+def _bare(annotation: Any) -> Any:
+    """``annotation`` without ``Annotated[...]``, ``| None`` and ``list[...]``."""
+    if typing.get_origin(annotation) is typing.Annotated:
+        annotation = typing.get_args(annotation)[0]
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        members = [a for a in typing.get_args(annotation) if a is not type(None)]
+        annotation = members[0] if len(members) == 1 else annotation
+    if typing.get_origin(annotation) in (list, tuple, set):
+        annotation = typing.get_args(annotation)[0]
+    return annotation
 
 
-def _type_name(param: Any) -> str:
-    """The parameter's type in Click's spelling (``TEXT``, ``INTEGER``, ``PATH``, ...)."""
+def _annotation(command: Any, param: Any) -> Any:
+    """The parameter's annotation: from Typer's descriptor (0.29+) or the command function's signature."""
+    desc = getattr(param, "type_descriptor", None)
+    if desc is not None:
+        return _bare(desc.annotation)
+    try:
+        hints = typing.get_type_hints(inspect.unwrap(command.callback), include_extras=True)
+    except (NameError, TypeError, AttributeError):  # unresolvable annotation or no callback: use Click's name
+        return None
+    return _bare(hints.get(param.name))
+
+
+def _type_name(command: Any, param: Any) -> str:
+    """The parameter's type in Click's spelling (``TEXT``, ``INTEGER``, ``PATH``, ...).
+
+    An option with a custom ``parser=`` is named after its annotation (``Directory`` for a hip-cargo
+    path), not the parser function, on any Typer version.
+    """
     desc = getattr(param, "type_descriptor", None)  # Typer 0.29+ dropped Click's ``param.type``
-    if desc is None:
+    parser = desc.parameter_info.parser if desc is not None else getattr(param.type, "func", None)
+    if desc is None and parser is None:
         return param.type.name.upper()
-    if desc.is_path:
+    if desc is not None and desc.is_path and parser is None:
         return "PATH"
-    annotation = get_args(desc.annotation)[0] if desc.is_list else desc.annotation
+    annotation = _annotation(command, param)
+    if annotation is None:
+        return param.type.name.upper()
     return TYPE_NAMES.get(annotation, getattr(annotation, "__name__", str(annotation)).upper())
 
 
-def _metavar(param: Any) -> str:
-    if param.metavar:  # set metavar= on options with a custom parser, or the parser's name shows
+def _metavar(command: Any, param: Any) -> str:
+    if param.metavar:  # an explicit metavar= wins, as in --help
         return param.metavar
     desc = getattr(param, "type_descriptor", None)
     choices = desc.choices if desc is not None else getattr(param.type, "choices", None)
     if choices:
         return "{" + ",".join(str(getattr(c, "value", c)) for c in choices) + "}"
-    return _type_name(param)
+    return _type_name(command, param)
 
 
-def _option(param: Any) -> str:
+def _option(command: Any, param: Any) -> str:
     """The option's flag(s) and, for a valued option, its type."""
     if param.is_flag:
         return " / ".join(f"`{flag}`" for flag in param.opts + param.secondary_opts)
-    return f"`{param.opts[0]} {_metavar(param)}`"
+    return f"`{param.opts[0]}` `{_metavar(command, param)}`"  # two spans: tables.css keeps each whole
 
 
 def _default(param: Any) -> str:
@@ -100,9 +134,19 @@ def _usage_argument(param: Any) -> str:
     return name if param.required else f"[{name}]"
 
 
-def _parameters(command: Any, path: str, level: int, environment: list[tuple[str, str]], tail: str = "") -> list[str]:
-    """Usage, then tables of arguments, required options, options and environment variables.
+def _panels(options: list[Any]) -> dict[str, list[Any]]:
+    """Options by ``rich_help_panel``, in order of first appearance, as ``--help`` groups them."""
+    panels: dict[str, list[Any]] = {}
+    for param in options:
+        panels.setdefault(getattr(param, "rich_help_panel", None) or DEFAULT_PANEL, []).append(param)
+    return panels
 
+
+def _parameters(command: Any, path: str, level: int, environment: list[tuple[str, str]], tail: str = "") -> list[str]:
+    """Usage, then tables of arguments, options and environment variables.
+
+    Options without help panels get a Required table and an Options table. Options grouped into
+    help panels (``rich_help_panel``) get one table per panel instead, with *required* in the Default column.
     ``tail`` ends the usage line (a group's ``COMMAND [ARGS]...``).
     """
     params = [p for p in command.params if p.name not in HIDDEN and not getattr(p, "hidden", False)]
@@ -121,14 +165,24 @@ def _parameters(command: Any, path: str, level: int, environment: list[tuple[str
     lines = [f"{sub} Usage", "", "```console", " ".join(usage), "```", ""]
 
     if arguments:
-        rows = [(f"`{p.name}`", _metavar(p), _default(p), _cell(getattr(p, "help", None) or "")) for p in arguments]
+        rows = [
+            (f"`{p.name}`", _metavar(command, p), _default(p), _cell(getattr(p, "help", None) or "")) for p in arguments
+        ]
         lines += [f"{sub} Arguments", "", *_table(("Argument", "Type", "Default", "Description"), rows)]
-    if required:
-        rows = [(_option(p), _cell(p.help or "")) for p in required]
-        lines += [f"{sub} Required", "", *_table(("Option", "Description"), rows)]
-    if optional:
-        rows = [(_option(p), _default(p), _cell(p.help or "")) for p in optional]
-        lines += [f"{sub} Options", "", *_table(("Option", "Default", "Description"), rows)]
+    panels = _panels(options)
+    if set(panels) - {DEFAULT_PANEL}:
+        for panel, members in panels.items():
+            rows = [
+                (_option(command, p), "*required*" if p.required else _default(p), _cell(p.help or "")) for p in members
+            ]
+            lines += [f"{sub} {panel}", "", *_table(("Option", "Default", "Description"), rows)]
+    else:
+        if required:
+            rows = [(_option(command, p), _cell(p.help or "")) for p in required]
+            lines += [f"{sub} Required", "", *_table(("Option", "Description"), rows)]
+        if optional:
+            rows = [(_option(command, p), _default(p), _cell(p.help or "")) for p in optional]
+            lines += [f"{sub} Options", "", *_table(("Option", "Default", "Description"), rows)]
     if environment:
         rows = [(f"`{name}`", _cell(text)) for name, text in environment]
         lines += [f"{sub} Environment", "", *_table(("Variable", "Description"), rows)]

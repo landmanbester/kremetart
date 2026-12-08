@@ -1,4 +1,4 @@
-"""Sphinx extension: show an API object's Parameters, Raises and Returns as tables.
+"""Sphinx extension: show an API object's Parameters, Variables, Raises and Returns as tables.
 
 Sphinx renders each of these docstring sections as a bulleted ``name (type) – description`` list. This
 rewrites the list, after the docstrings are read, as a table with one column per part, so a reader can
@@ -83,17 +83,38 @@ def _replace_body(field: nodes.field, table: nodes.table) -> None:
     body += table  # sets the parent links later transforms rely on
 
 
+def _repeats_variables(parameters: nodes.field, variables: nodes.field) -> bool:
+    """Whether ``parameters`` only lists, without descriptions, names ``variables`` already describes.
+
+    That is the type-only list ``autodoc_typehints = "description"`` adds for a NamedTuple's or a
+    dataclass's constructor, whose fields the class's Attributes section documents.
+    """
+    documented = {"".join(n.astext() for n in _split(p)[0]) for p, _ in _items(variables[1])}
+    listed = [_split(p) + (rest,) for p, rest in _items(parameters[1])]
+    return all(
+        "".join(n.astext() for n in name) in documented and not text and not rest for name, _, text, rest in listed
+    )
+
+
 def _rewrite(app: Sphinx, doctree: nodes.document) -> None:
     for field_list in list(doctree.findall(nodes.field_list)):
         fields = {field[0].astext(): field for field in field_list.children if isinstance(field, nodes.field)}
+        if (
+            "Parameters" in fields
+            and "Variables" in fields
+            and _repeats_variables(fields["Parameters"], fields["Variables"])
+        ):
+            field_list.remove(fields.pop("Parameters"))
         if "Parameters" in fields:
             _tabulate(fields["Parameters"], ("Name", "Type", "Description"), (0, 1, 2))
+        if "Variables" in fields:  # a class's "Attributes:" section, with napoleon_use_ivar
+            _tabulate(fields["Variables"], ("Name", "Type", "Description"), (0, 1, 2))
         if "Raises" in fields:
             _tabulate(fields["Raises"], ("Exception", "When"), (1, 2))
         if "Returns" in fields and "Return type" in fields:
             returned = fields["Returns"][1].deepcopy().children
             kind = fields["Return type"][1].deepcopy().children
-            _replace_body(fields["Returns"], _table(("Type", "Description"), [kind, returned]))
+            _replace_body(fields["Returns"], _table(("Type", "Description"), [[kind, returned]]))
             field_list.remove(fields["Return type"])
 
 

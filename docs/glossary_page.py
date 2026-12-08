@@ -28,7 +28,7 @@ def render(glossary: Path) -> str:
         rows = [m.groups() for block in entries.strip().split("\n\n") if (m := _ENTRY.match(block.strip()))]
         if rows:
             lines += ["", f"## {heading.strip()}", "", "| Term | Meaning |", "|---|---|"]
-            lines += [f"| **{term}** | {_cell(meaning)} |" for term, meaning in rows]
+            lines += [f"| **{_cell(term)}** | {_cell(meaning)} |" for term, meaning in rows]
     return "\n".join(lines) + "\n"
 
 
