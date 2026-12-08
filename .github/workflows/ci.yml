@@ -134,7 +134,8 @@ jobs:
 
       - name: Install dependencies
         if: env.SKIP_CHECKS != 'true'
-        run: uv sync --group test
+        # docs: the field-table test in test_docs_generators.py runs a Sphinx build.
+        run: uv sync --group test --group docs
 
       # The CyberEther runner tests need the CyberEther executable. The portable builds are the
       # executable plus one library; headless CyberEther still opens a Vulkan (or, on macOS, Metal)
